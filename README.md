@@ -1,2 +1,2 @@
 # pp1
-Programming Principles I project code
+Programming Principles I course resources
