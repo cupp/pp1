@@ -8,6 +8,7 @@ seeing which line of their code made it.
 Devices
     Grid(width, height)      an LED-style grid of colored pixels
     Robot(width, height)     a robot in a room that can move, turn, and paint
+    Robot(w, h, start=(x, y))  the same, starting at column x, row y
     Robot(world=MAP)         the same, in a room drawn as a text map
 
 Works in Google Colab, Jupyter, and VS Code notebooks. Outside a notebook (or
@@ -543,6 +544,7 @@ class Robot(_Device):
 
         robot = Robot(6, 4)               # an empty 6 x 4 room; the robot is at
                                           # (0, 0), the top-left, facing east
+        robot = Robot(7, 5, start=(3, 2)) # starts at column 3, row 2 instead
         robot.move()
         robot.paint("red")
         robot.turn_right()                # now facing south
@@ -561,10 +563,14 @@ class Robot(_Device):
     """
     _kind = "Robot"
 
-    def __init__(self, width=None, height=None, *, world=None, delay=0.12, show=True, title=None):
+    def __init__(self, width=None, height=None, *, start=None, world=None, delay=0.12, show=True,
+                 title=None):
         if world is not None:
             if width is not None or height is not None:
                 raise ValueError("Give either width and height, or world, not both.")
+            if start is not None:
+                raise ValueError("A map shows where the robot starts; give start only with "
+                                 "width and height.")
             self._load_map(world)
         else:
             width = 6 if width is None else width
@@ -575,11 +581,26 @@ class Robot(_Device):
             self._w, self._h = width, height
             self._walls = [[False] * width for _ in range(height)]
             self._paint = [[None] * width for _ in range(height)]
-            self._x, self._y, self._facing = 0, 0, "east"
+            self._x, self._y = self._start_square(start)
+            self._facing = "east"
         self._spin = _ANGLE[self._facing]
         self._crashed = False
         self.moves = 0
         super().__init__(delay, show, title or f"Robot in a {self._w} x {self._h} room")
+
+    def _start_square(self, start):
+        """Return the (x, y) to start on: (0, 0), or start if it's a square in the room."""
+        if start is None:
+            return 0, 0
+        if (not isinstance(start, (tuple, list)) or len(start) != 2
+                or any(isinstance(v, bool) or not isinstance(v, int) for v in start)):
+            raise TypeError(f"start must be a pair of whole numbers (x, y), such as (3, 2), "
+                            f"not {start!r}.")
+        x, y = start
+        if not (0 <= x < self._w and 0 <= y < self._h):
+            raise IndexError(f"start = ({x}, {y}) is off the room: x goes from 0 to {self._w - 1} "
+                             f"and y from 0 to {self._h - 1}.")
+        return x, y
 
     def _load_map(self, text):
         rows = [line.replace(" ", "") for line in str(text).splitlines()]
