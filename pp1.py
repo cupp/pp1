@@ -11,6 +11,10 @@ Devices
     Robot(w, h, start=(x, y))  the same, starting at column x, row y
     Robot(world=MAP)         the same, in a room drawn as a text map
 
+Pictures
+    load_picture(name, w, h)   a built-in picture as rows of (r, g, b) colors,
+                               to draw on a Grid
+
 Works in Google Colab, Jupyter, and VS Code notebooks. Outside a notebook (or
 with show=False) the devices run without a picture; print(device) gives a text
 picture, and device.save_html("file.html") writes a replay page.
@@ -36,7 +40,7 @@ import weakref
 from collections import deque
 
 __version__ = "0.1.0"
-__all__ = ["Grid", "Robot", "RobotCrash"]
+__all__ = ["Grid", "Robot", "RobotCrash", "load_picture", "PICTURES"]
 
 MAX_STEPS = 3000          # replay keeps the most recent steps
 LIVE_REFRESH = 0.15       # seconds between live redraws when delay is 0
@@ -518,6 +522,113 @@ class Grid(_Device):
                              f'height="{size - gap}" rx="{r}"{_attrs(view[key])}/>')
         parts.append("</svg>")
         return "".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Pictures
+# ---------------------------------------------------------------------------
+# Each picture is drawn by a function of (x, y, width, height) that returns the
+# (r, g, b) color of that pixel, so it fits any size. Shapes are placed at
+# fractions of the width and height; circles use the smaller side, so they stay
+# round on a grid that isn't square.
+
+def _mix(a, b, t):
+    """Return the color t of the way from color a to color b (t from 0 to 1)."""
+    t = min(1.0, max(0.0, t))
+    return tuple(round(p + (q - p) * t) for p, q in zip(a, b))
+
+
+def _near(x, y, w, h, cx, cy, radius):
+    """Is the middle of pixel (x, y) within radius of (cx, cy)? All but x, y are fractions."""
+    side = min(w, h)
+    dx = (x + 0.5 - cx * w) / side
+    dy = (y + 0.5 - cy * h) / side
+    return dx * dx + dy * dy <= radius * radius
+
+
+def _arrow(x, y, w, h):
+    u, v = (x + 0.5) / w, (y + 0.5) / h
+    shaft = 0.12 <= u <= 0.55 and abs(v - 0.5) <= 0.13
+    head = 0.5 <= u <= 0.88 and abs(v - 0.5) <= 0.88 - u
+    return (255, 255, 255) if shaft or head else (0, 128, 128)
+
+
+def _mountains(x, y, w, h):
+    u, v = (x + 0.5) / w, (y + 0.5) / h
+    if v >= 0.8:
+        return (60, 150, 60)
+    for peak_u, peak_v, half in ((0.35, 0.2, 0.4), (0.74, 0.42, 0.3)):
+        top = peak_v + (0.8 - peak_v) * abs(u - peak_u) / half
+        if v >= top:
+            return (250, 250, 250) if v < peak_v + 0.13 else (110, 110, 130)
+    if _near(x, y, w, h, 0.86, 0.16, 0.1):
+        return (255, 215, 0)
+    return _mix((120, 180, 250), (200, 230, 255), v / 0.8)
+
+
+def _rainbow(x, y, w, h):
+    stripes = [(230, 30, 30), (255, 140, 0), (255, 220, 0), (40, 170, 60),
+               (30, 100, 230), (75, 0, 130), (150, 60, 200)]
+    return stripes[min(6, y * 7 // h)]
+
+
+def _smiley(x, y, w, h):
+    v = (y + 0.5) / h
+    for eye in (0.35, 0.65):
+        if _near(x, y, w, h, eye, 0.37, 0.08):
+            return (40, 40, 40)
+    if _near(x, y, w, h, 0.5, 0.45, 0.28) and not _near(x, y, w, h, 0.5, 0.45, 0.17):
+        if v > 0.56:
+            return (40, 40, 40)
+    if _near(x, y, w, h, 0.5, 0.5, 0.44):
+        return (255, 215, 0)
+    return (135, 206, 235)
+
+
+def _sunset(x, y, w, h):
+    v = (y + 0.5) / h
+    if v < 0.62:
+        if _near(x, y, w, h, 0.68, 0.62, 0.2):
+            return (255, 220, 70)
+        return _mix((30, 30, 100), (250, 140, 50), v / 0.62)
+    sea = _mix((30, 60, 120), (10, 20, 60), (v - 0.62) / 0.38)
+    if _near(x, y, w, h, 0.68, 0.62, 0.2 * (1 - (v - 0.62) / 0.38)):
+        return _mix(sea, (255, 200, 80), 0.6)
+    return sea
+
+
+_PICTURES = {"arrow": _arrow, "mountains": _mountains, "rainbow": _rainbow,
+             "smiley": _smiley, "sunset": _sunset}
+PICTURES = tuple(sorted(_PICTURES))
+
+
+def load_picture(name, width, height):
+    """Return a built-in picture as a list of rows of (r, g, b) colors.
+
+    picture[y][x] is the color in column x, row y: height rows of width colors
+    each, ready to draw on a Grid of the same size.
+
+        picture = load_picture("sunset", 24, 16)
+        picture[0][0]                     # (41, 36, 97), the top-left corner
+        grid.set_pixel(x, y, picture[y][x])
+
+    The pictures are 'arrow', 'mountains', 'rainbow', 'smiley' and 'sunset'
+    (pp1.PICTURES), drawn to fit any size from 1 to 64. Each call returns a
+    new list, so changing it changes nothing else.
+    """
+    if not isinstance(name, str):
+        raise TypeError(f"name must be a string like 'sunset', not {type(name).__name__} {name!r}.")
+    if name.strip().lower() not in _PICTURES:
+        message = f"{name!r} isn't a picture I have."
+        close = difflib.get_close_matches(name.strip().lower(), PICTURES, n=1)
+        if close:
+            message += f" Did you mean {close[0]!r}?"
+        raise ValueError(message + " The pictures are " + ", ".join(map(repr, PICTURES)) + ".")
+    for value, what in ((width, "width"), (height, "height")):
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 64:
+            raise ValueError(f"{what} must be a whole number from 1 to 64, not {value!r}.")
+    draw = _PICTURES[name.strip().lower()]
+    return [[draw(x, y, width, height) for x in range(width)] for y in range(height)]
 
 
 # ---------------------------------------------------------------------------
